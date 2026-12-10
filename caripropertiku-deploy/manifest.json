@@ -1,8 +1,8 @@
 {
   "listings": 205,
-  "sha256": "2bdd2124289421f8707f838c69b10cb0e75d132a67b970d253642da4eb32e2ca",
-  "updated_at": "2026-12-10T17:30:36+07:00",
-  "url": "https://muse.ai/files/1513821595142454/1147527174583372/isurxqoejg40mvsfyekb1icd/katalog-site-current.zip",
-  "url_expires_at": "2026-12-12T10:30:33+00:00",
-  "version": "site17-205-listing-fix-loadmore"
+  "sha256": "745fc437aac33b1a21a22ee9b6ad42b11ebe27cd40f9924ae9e6ec9707b0d24f",
+  "updated_at": "2026-12-10T22:44:06+07:00",
+  "url": "https://muse.ai/files/1513821595142454/2248802439184544/plsqmd57ci871r4y70imsur4/katalog-site-current.zip",
+  "url_expires_at": "2026-12-12T15:44:06+00:00",
+  "version": "site18-205-listing-halaman-per-listing-seo"
 }
