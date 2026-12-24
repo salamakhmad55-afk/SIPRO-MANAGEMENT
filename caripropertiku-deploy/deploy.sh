@@ -63,8 +63,19 @@ mv "$RELEASE_DIR.tmp" "$RELEASE_DIR"
 
 # 5. Terbitkan: rsync hanya di dalam webroot katalog
 mkdir -p "$WEBROOT"
-rsync -a --delete "$RELEASE_DIR"/ "$WEBROOT"/
-chmod -R a+rX "$WEBROOT"
+# 24 Des 2026: rsync/chmod WAJIB dicek — sebelumnya kegagalan rsync tetap
+# ditandai sukses (current.sha256 ditulis) sehingga webroot mixed tidak
+# pernah di-retry cron (dugaan kasus foto homepage hilang).
+if ! rsync -a --delete "$RELEASE_DIR"/ "$WEBROOT"/; then
+  log "rsync GAGAL, current.sha256 TIDAK ditulis, cron akan retry"; exit 1
+fi
+if ! chmod -R a+rX "$WEBROOT"; then
+  log "chmod GAGAL, current.sha256 TIDAK ditulis, cron akan retry"; exit 1
+fi
+# Verifikasi webroot benar-benar versi ini sebelum tandai sukses
+if ! cmp -s "$RELEASE_DIR/index.html" "$WEBROOT/index.html"; then
+  log "verifikasi index.html webroot tidak sama dengan rilis, TIDAK ditandai sukses"; exit 1
+fi
 echo "$WANT_SHA" > "$STATE_DIR/current.sha256"
 log "deploy berhasil: $WANT_SHA -> $WEBROOT"
 
