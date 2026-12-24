@@ -1,0 +1,517 @@
+diff --git a/.env.example b/.env.example
+index 94782cd..d015de2 100644
+--- a/.env.example
++++ b/.env.example
+@@ -49,6 +49,21 @@ TRADING_ENABLED=0
+ # or have ffmpeg on PATH.
+ CAMERA_ENABLED=0
+ 
++# Business cockpit: live status checks, closing focus, targets, work links.
++BUSINESS_ENABLED=0
++# BUSINESS_CATALOG_URL=https://caripropertiku.id/
++# BUSINESS_DASHBOARD_URL=
++# BUSINESS_DRIVE_URL=
++# BUSINESS_REPLIZ_URL=https://repliz.com/
++# BUSINESS_PANTAU_URL=https://app.pantau-properti.my.id/
++# BUSINESS_PANTAU_API_URL=https://api.pantau-properti.my.id/
++# BUSINESS_CCTV_URL=
++# BUSINESS_COMMISSION_TARGET=200000000
++# BUSINESS_COMMISSION_ACHIEVED=0
++# BUSINESS_BYD_TARGET=231000000
++# BUSINESS_BYD_SAVED=0
++# BUSINESS_BYD_MONTHLY=9625000
++
+ # Hermes agent integration (chat, runs, workspace, browser view). Needs a running Hermes API server.
+ HERMES_ENABLED=0
+ # Hermes API server base URL and key. If empty the portal reads them from the Hermes home config.
+diff --git a/README.md b/README.md
+index 610d5f0..f0ec8dc 100644
+--- a/README.md
++++ b/README.md
+@@ -17,7 +17,7 @@ login. Built with Next.js 16 and a small custom Node server (WebSockets for term
+ - **Audit log** of logins, terminal sessions and security events, with CSV export.
+ - **Hardening**: bcrypt, login lockout, CSRF/origin checks, Host allowlist, CSP (optional strict nonce mode), optional Cloudflare Turnstile and Cloudflare Access login.
+ - **PWA**: installable on a phone home screen.
+-- **Optional modules, all off by default**: Trading dashboard (`TRADING_ENABLED`), Hermes agent integration (`HERMES_ENABLED`), Camera (`CAMERA_ENABLED`).
++- **Optional modules, all off by default**: Trading dashboard (`TRADING_ENABLED`), Hermes agent integration (`HERMES_ENABLED`), Camera (`CAMERA_ENABLED`), Business cockpit (`BUSINESS_ENABLED`).
+ 
+ Platform notes: the web terminal, applications, users, audit and settings work on Windows and Linux.
+ Remote desktop, the elevated terminal broker and the orphan-browser reaper are Windows only.
+@@ -97,6 +97,7 @@ reach the portal through a hostname. `.env.example` documents every variable.
+ | `CLOUDFLARE_ACCESS_TEAM_DOMAIN` / `CLOUDFLARE_ACCESS_AUD` / `CLOUDFLARE_ACCESS_TRUSTED_MFA` | empty / empty / `0` | Cloudflare Access login |
+ | `TRADING_ENABLED` / `TRADING_DIR` | `0` / `./data/trading` | Trading dashboard module |
+ | `CAMERA_ENABLED` | `0` | Camera module (needs ffmpeg) |
++| `BUSINESS_ENABLED` | `0` | Business cockpit (status checks, targets, work links) |
+ | `HERMES_ENABLED` | `0` | Hermes integration |
+ | `HERMES_BASE_URL` / `HERMES_API_KEY` / `HERMES_HOME` | empty | Hermes API server location and key |
+ | `HERMES_WEBAPP_URL` / `HERMES_DASHBOARD_URL` / `HERMES_DASHBOARD_PORT` | loopback defaults | Hermes web app and dashboard |
+diff --git a/src/app/business/page.tsx b/src/app/business/page.tsx
+new file mode 100644
+index 0000000..191f348
+--- /dev/null
++++ b/src/app/business/page.tsx
+@@ -0,0 +1,160 @@
++import type { Metadata } from 'next';
++import Link from 'next/link';
++import { redirect } from 'next/navigation';
++import { cookies } from 'next/headers';
++import { getSessionUserFromCookie } from '@/lib/auth';
++import { canAccess } from '@/lib/rbac';
++import { featureOn } from '@/lib/features';
++import { getT } from '@/lib/i18n/server';
++import { businessConfig, businessLinks, businessStatuses, formatRupiah } from '@/lib/business';
++
++export const dynamic = 'force-dynamic';
++
++export async function generateMetadata(): Promise<Metadata> {
++  return { title: (await getT())('business.title') };
++}
++
++function progress(value: number, target: number): number {
++  if (target <= 0) return 0;
++  return Math.min(100, Math.round((value / target) * 100));
++}
++
++export default async function BusinessPage() {
++  const t = await getT();
++  const cookieStore = await cookies();
++  const user = getSessionUserFromCookie(cookieStore.get('home_session')?.value ?? null);
++  if (!user) redirect('/login');
++  if (!featureOn('business') || !canAccess(user.role, 'business')) redirect('/');
++
++  const config = businessConfig();
++  const statuses = await businessStatuses();
++  const links = businessLinks();
++  const today = new Intl.DateTimeFormat('id-ID', {
++    weekday: 'long',
++    day: 'numeric',
++    month: 'long',
++    year: 'numeric',
++    timeZone: 'Asia/Jakarta',
++  }).format(new Date());
++  const focus = [
++    'Cek balasan lead yang sudah dihubungi; jangan tagih ulang yang belum ada perkembangan baru.',
++    'Dorong lead aktif ke jadwal survei konkret, bukan sekadar cek status.',
++    'Pastikan listing prioritas tampil benar di katalog dan portal sebelum posting lanjutan.',
++    'Catat hasil follow-up dan survei di Dashboard Kantor AI pada hari yang sama.',
++  ];
++
++  return (
++    <div className="mx-auto max-w-6xl space-y-6">
++      <section className="relative overflow-hidden rounded-2xl bg-ink-950 p-5 text-white sm:p-7">
++        <div className="absolute -top-16 -right-16 h-48 w-48 rounded-full bg-brand-600/30 blur-2xl" aria-hidden="true" />
++        <p className="relative text-sm text-neutral-300">{today} · Tangsel Realty</p>
++        <h1 className="relative mt-1 text-2xl font-bold tracking-tight sm:text-3xl">{t('business.title')}</h1>
++        <p className="relative mt-1 max-w-2xl text-sm text-neutral-300">{t('business.sub')}</p>
++      </section>
++
++      <section aria-labelledby="business-status" className="space-y-3">
++        <div>
++          <h2 id="business-status" className="card-title">Status sistem</h2>
++          <p className="card-sub">Dicek langsung dari server portal saat halaman dibuka.</p>
++        </div>
++        <div className="grid gap-3 min-[480px]:grid-cols-2 lg:grid-cols-4">
++          {statuses.map((status) => (
++            <a
++              key={status.id}
++              href={status.href}
++              target="_blank"
++              rel="noreferrer"
++              className="rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm transition hover:border-brand-600"
++            >
++              <div className="flex items-start justify-between gap-3">
++                <h3 className="font-semibold text-ink-950">{status.label}</h3>
++                <span className={status.ok ? 'badge-green' : 'badge-red'}>{status.ok ? 'Online' : 'Gangguan'}</span>
++              </div>
++              <p className="mt-2 text-sm text-neutral-600">{status.detail}</p>
++            </a>
++          ))}
++        </div>
++      </section>
++
++      <div className="grid gap-6 lg:grid-cols-5">
++        <section aria-labelledby="business-focus" className="card lg:col-span-3">
++          <h2 id="business-focus" className="card-title">Fokus hari ini</h2>
++          <p className="card-sub">Closing dulu: follow-up dan survei, bukan fitur baru.</p>
++          <ol className="mt-4 space-y-3">
++            {focus.map((item, index) => (
++              <li key={item} className="flex gap-3 text-sm text-neutral-700">
++                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-50 font-bold text-brand-700">
++                  {index + 1}
++                </span>
++                <span>{item}</span>
++              </li>
++            ))}
++          </ol>
++          <p className="mt-4 border-t border-neutral-100 pt-4 text-sm text-neutral-600">
++            Angka lead dan survei belum ditarik otomatis ke portal; detailnya tetap di Dashboard Kantor AI supaya tidak ada angka karangan atau data dobel.
++          </p>
++        </section>
++
++        <section aria-labelledby="business-targets" className="card lg:col-span-2">
++          <h2 id="business-targets" className="card-title">Target</h2>
++          <div className="mt-4 space-y-5">
++            <div>
++              <div className="flex items-baseline justify-between gap-3 text-sm">
++                <span className="font-medium text-ink-950">Komisi 2026</span>
++                <span className="text-neutral-600">{formatRupiah(config.commissionAchieved)} / {formatRupiah(config.commissionTarget)}</span>
++              </div>
++              <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-neutral-100">
++                <div className="h-full rounded-full bg-brand-600" style={{ width: `${progress(config.commissionAchieved, config.commissionTarget)}%` }} />
++              </div>
++              <p className="mt-1 text-xs text-neutral-500">Isi BUSINESS_COMMISSION_ACHIEVED di .env untuk angka tercapai.</p>
++            </div>
++            <div>
++              <div className="flex items-baseline justify-between gap-3 text-sm">
++                <span className="font-medium text-ink-950">BYD Atto 1 Dynamic tunai</span>
++                <span className="text-neutral-600">{formatRupiah(config.bydSaved)} / {formatRupiah(config.bydTarget)}</span>
++              </div>
++              <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-neutral-100">
++                <div className="h-full rounded-full bg-brand-600" style={{ width: `${progress(config.bydSaved, config.bydTarget)}%` }} />
++              </div>
++              <p className="mt-1 text-xs text-neutral-500">Rencana {formatRupiah(config.bydMonthly)}/bulan, Jan 2027–Des 2028.</p>
++            </div>
++          </div>
++        </section>
++      </div>
++
++      <section aria-labelledby="business-links" className="space-y-3">
++        <div>
++          <h2 id="business-links" className="card-title">Jalur kerja</h2>
++          <p className="card-sub">Satu klik ke sistem yang memang dipakai, tanpa CRM dobel.</p>
++        </div>
++        <div className="grid gap-3 min-[480px]:grid-cols-2 lg:grid-cols-3">
++          {links.map((link) => {
++            const content = (
++              <>
++                <h3 className="font-semibold text-ink-950">{link.label}</h3>
++                <p className="mt-1 text-sm text-neutral-600">{link.detail}</p>
++              </>
++            );
++            const className = 'rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm transition hover:border-brand-600';
++            if (!link.href) {
++              return (
++                <div key={link.id} className={`${className} opacity-70`} aria-disabled="true">
++                  {content}
++                </div>
++              );
++            }
++            return link.external ? (
++              <a key={link.id} href={link.href} target="_blank" rel="noreferrer" className={className}>
++                {content}
++              </a>
++            ) : (
++              <Link key={link.id} href={link.href} className={className}>
++                {content}
++              </Link>
++            );
++          })}
++        </div>
++      </section>
++    </div>
++  );
++}
+diff --git a/src/app/components/Icons.tsx b/src/app/components/Icons.tsx
+index 0f61eff..2b33f74 100644
+--- a/src/app/components/Icons.tsx
++++ b/src/app/components/Icons.tsx
+@@ -98,6 +98,7 @@ const BY_HREF: Record<string, string> = {
+   '/vault': 'vault',
+   '/camera': 'camera',
+   '/docs': 'book',
++  '/business': 'apps',
+   '/trading': 'trading',
+   '/power': 'power',
+   '/applications': 'apps',
+diff --git a/src/app/layout.tsx b/src/app/layout.tsx
+index 2874d78..e724b25 100644
+--- a/src/app/layout.tsx
++++ b/src/app/layout.tsx
+@@ -29,7 +29,7 @@ export const viewport: Viewport = {
+   viewportFit: 'cover',
+ };
+ 
+-const MAIN_HREFS = ['/', '/trading', '/applications'];
++const MAIN_HREFS = ['/', '/business', '/trading', '/applications'];
+ 
+ const NAV_KEYS: Record<string, MessageKey> = {
+   '/': 'nav.label.home',
+@@ -38,6 +38,7 @@ const NAV_KEYS: Record<string, MessageKey> = {
+   '/hermes': 'nav.label.hermes',
+   '/camera': 'nav.label.camera',
+   '/vault': 'nav.label.vault',
++  '/business': 'nav.label.business',
+   '/trading': 'nav.label.trading',
+   '/power': 'power.nav',
+   '/applications': 'nav.label.applications',
+diff --git a/src/app/page.tsx b/src/app/page.tsx
+index 3fc6e7a..988e8b7 100644
+--- a/src/app/page.tsx
++++ b/src/app/page.tsx
+@@ -22,6 +22,7 @@ const DESCRIPTIONS: Record<string, MessageKey> = {
+   '/remote/desktop': 'home.desc.desktop',
+   '/remote/rdp': 'home.desc.desktop',
+   '/camera': 'home.desc.camera',
++  '/business': 'home.desc.business',
+   '/trading': 'home.desc.trading',
+   '/power': 'power.desc',
+   '/applications': 'home.desc.applications',
+@@ -36,6 +37,7 @@ const NAV_LABELS: Record<string, MessageKey> = {
+   '/hermes': 'nav.label.hermes',
+   '/camera': 'nav.label.camera',
+   '/vault': 'nav.label.vault',
++  '/business': 'nav.label.business',
+   '/trading': 'nav.label.trading',
+   '/power': 'power.nav',
+   '/applications': 'nav.label.applications',
+diff --git a/src/lib/business.ts b/src/lib/business.ts
+new file mode 100644
+index 0000000..266e44a
+--- /dev/null
++++ b/src/lib/business.ts
+@@ -0,0 +1,140 @@
++// Business cockpit data lane: server-side status checks against the public
++// systems Salam already runs. No lead numbers are invented here; lead and
++// survey detail stays in the linked dashboard until an API is connected.
++
++export interface BusinessLink {
++  id: string;
++  label: string;
++  detail: string;
++  href: string | null;
++  external: boolean;
++}
++
++export interface BusinessStatus {
++  id: string;
++  label: string;
++  href: string;
++  ok: boolean;
++  code: number | null;
++  detail: string;
++}
++
++function env(name: string): string | null {
++  const value = process.env[name]?.trim();
++  return value ? value : null;
++}
++
++function envNumber(name: string, fallback: number): number {
++  const value = Number(process.env[name]);
++  return Number.isFinite(value) && value > 0 ? value : fallback;
++}
++
++export function businessConfig() {
++  return {
++    catalogUrl: env('BUSINESS_CATALOG_URL') ?? 'https://caripropertiku.id/',
++    dashboardUrl: env('BUSINESS_DASHBOARD_URL'),
++    driveUrl: env('BUSINESS_DRIVE_URL'),
++    replizUrl: env('BUSINESS_REPLIZ_URL') ?? 'https://repliz.com/',
++    pantauUrl: env('BUSINESS_PANTAU_URL') ?? 'https://app.pantau-properti.my.id/',
++    pantauApiUrl: env('BUSINESS_PANTAU_API_URL') ?? 'https://api.pantau-properti.my.id/',
++    cctvUrl: env('BUSINESS_CCTV_URL') ?? 'https://43-173-42-125.sslip.io/live/',
++    commissionTarget: envNumber('BUSINESS_COMMISSION_TARGET', 200_000_000),
++    commissionAchieved: envNumber('BUSINESS_COMMISSION_ACHIEVED', 0),
++    bydTarget: envNumber('BUSINESS_BYD_TARGET', 231_000_000),
++    bydSaved: envNumber('BUSINESS_BYD_SAVED', 0),
++    bydMonthly: envNumber('BUSINESS_BYD_MONTHLY', 9_625_000),
++  };
++}
++
++export function parseCatalogCount(html: string): number | null {
++  const match = html.match(/(\d{2,5})\s+listing/i);
++  return match ? Number(match[1]) : null;
++}
++
++async function check(id: string, label: string, href: string, readBody = false): Promise<BusinessStatus> {
++  const started = Date.now();
++  try {
++    const response = await fetch(href, {
++      cache: 'no-store',
++      redirect: 'follow',
++      signal: AbortSignal.timeout(5000),
++      headers: { 'user-agent': 'HomePortal-BusinessCockpit/1.0' },
++    });
++    let detail = `HTTP ${response.status} · ${Date.now() - started} ms`;
++    if (readBody && response.ok) {
++      const count = parseCatalogCount(await response.text());
++      if (count !== null) detail = `${count} listing · HTTP ${response.status}`;
++    } else {
++      await response.body?.cancel();
++    }
++    return { id, label, href, ok: response.status < 400, code: response.status, detail };
++  } catch {
++    return { id, label, href, ok: false, code: null, detail: 'Tidak terjangkau dari server portal' };
++  }
++}
++
++export async function businessStatuses(): Promise<BusinessStatus[]> {
++  const config = businessConfig();
++  return Promise.all([
++    check('catalog', 'Katalog CariPropertiku.id', config.catalogUrl, true),
++    check('pantau', 'Pantau Properti', config.pantauUrl),
++    check('pantau-api', 'API Pantau Properti', config.pantauApiUrl),
++    check('cctv', 'CCTV Rumah', config.cctvUrl),
++  ]);
++}
++
++export function businessLinks(): BusinessLink[] {
++  const config = businessConfig();
++  return [
++    {
++      id: 'dashboard',
++      label: 'Dashboard Kantor AI',
++      detail: config.dashboardUrl ? 'Lead, follow-up, survei, pipeline' : 'Link belum disambungkan di .env',
++      href: config.dashboardUrl,
++      external: true,
++    },
++    {
++      id: 'catalog',
++      label: 'Katalog CariPropertiku.id',
++      detail: 'Listing publik untuk klien',
++      href: config.catalogUrl,
++      external: true,
++    },
++    {
++      id: 'drive',
++      label: 'Drive BACKUP LISTING SIPRO',
++      detail: config.driveUrl ? 'Sumber foto dan data posting' : 'Link belum disambungkan di .env',
++      href: config.driveUrl,
++      external: true,
++    },
++    {
++      id: 'repliz',
++      label: 'Repliz',
++      detail: 'Jadwal posting Threads dan sosial',
++      href: config.replizUrl,
++      external: true,
++    },
++    {
++      id: 'hermes',
++      label: 'Hermes',
++      detail: 'Ringkas lead dan buat draf, kirim tetap persetujuan Salam',
++      href: '/hermes',
++      external: false,
++    },
++    {
++      id: 'applications',
++      label: 'Applications',
++      detail: 'Semua bookmark operasional portal',
++      href: '/applications',
++      external: false,
++    },
++  ];
++}
++
++export function formatRupiah(value: number): string {
++  return new Intl.NumberFormat('id-ID', {
++    style: 'currency',
++    currency: 'IDR',
++    maximumFractionDigits: 0,
++  }).format(value);
++}
+diff --git a/src/lib/features.ts b/src/lib/features.ts
+index 8af36d1..fb07dcd 100644
+--- a/src/lib/features.ts
++++ b/src/lib/features.ts
+@@ -2,7 +2,8 @@
+ //   TRADING_ENABLED  trading dashboard (reads bot state files from TRADING_DIR)
+ //   HERMES_ENABLED   Hermes agent integration (chat, runs, workspace)
+ //   CAMERA_ENABLED   camera / motion-detection page (needs ffmpeg, see README)
+-export type Feature = 'trading' | 'hermes' | 'camera';
++//   BUSINESS_ENABLED business cockpit (status checks + work links)
++export type Feature = 'trading' | 'hermes' | 'camera' | 'business';
+ 
+ export function featureOn(f: Feature): boolean {
+   switch (f) {
+@@ -12,6 +13,8 @@ export function featureOn(f: Feature): boolean {
+       return process.env.HERMES_ENABLED === '1';
+     case 'camera':
+       return process.env.CAMERA_ENABLED === '1';
++    case 'business':
++      return process.env.BUSINESS_ENABLED === '1';
+   }
+ }
+ 
+@@ -19,6 +22,7 @@ const HREF_FEATURE: Record<string, Feature> = {
+   '/trading': 'trading',
+   '/hermes': 'hermes',
+   '/camera': 'camera',
++  '/business': 'business',
+ };
+ 
+ /** True when the nav entry is not owned by a disabled optional module. */
+diff --git a/src/lib/i18n/en.ts b/src/lib/i18n/en.ts
+index db8cd13..4f50351 100644
+--- a/src/lib/i18n/en.ts
++++ b/src/lib/i18n/en.ts
+@@ -44,6 +44,7 @@ export const en = {
+   'nav.label.hermes': 'Hermes',
+   'nav.label.camera': 'Camera',
+   'nav.label.vault': 'Vault',
++  'nav.label.business': 'Business Cockpit',
+   'nav.label.trading': 'Trading',
+   'nav.label.applications': 'Applications',
+   'nav.label.audit': 'Audit Log',
+@@ -69,7 +70,10 @@ export const en = {
+   'home.desc.terminal': 'PowerShell / cmd on this PC, straight from the browser.',
+   'home.desc.desktop': 'Remote PC screen right in the browser.',
+   'home.desc.camera': 'Camera: live view, motion recording, creative effects.',
++  'home.desc.business': 'System status, closing focus, targets, and property work links.',
+   'home.desc.trading': 'Trading bot dashboard (optional module).',
++  'business.title': 'Property Business Cockpit',
++  'business.sub': 'One screen for system status, today\'s closing focus, targets, and Tangsel Realty work links.',
+   'home.desc.applications': 'Your applications, opened from one place.',
+   'home.desc.audit': 'Portal activity trail and RDP sessions.',
+   'home.desc.users': 'Manage users and roles (admin only).',
+diff --git a/src/lib/i18n/id.ts b/src/lib/i18n/id.ts
+index bec3d0a..32e7958 100644
+--- a/src/lib/i18n/id.ts
++++ b/src/lib/i18n/id.ts
+@@ -46,6 +46,7 @@ export const id: Record<keyof typeof en, string> = {
+   'nav.label.hermes': 'Hermes',
+   'nav.label.camera': 'Kamera',
+   'nav.label.vault': 'Vault',
++  'nav.label.business': 'Kokpit Bisnis',
+   'nav.label.trading': 'Trading',
+   'nav.label.applications': 'Applications',
+   'nav.label.audit': 'Audit Log',
+@@ -71,7 +72,10 @@ export const id: Record<keyof typeof en, string> = {
+   'home.desc.terminal': 'PowerShell / cmd di PC ini, langsung dari browser.',
+   'home.desc.desktop': 'Layar PC jarak jauh langsung di browser.',
+   'home.desc.camera': 'Kamera: live, rekam gerakan, efek kreatif.',
++  'home.desc.business': 'Status sistem, fokus closing, target, dan jalur kerja properti.',
+   'home.desc.trading': 'Dasbor bot trading (modul opsional).',
++  'business.title': 'Kokpit Bisnis Properti',
++  'business.sub': 'Satu layar buat status sistem, fokus closing hari ini, target, dan jalur kerja Tangsel Realty.',
+   'home.desc.applications': 'Aplikasi Anda, dibuka dari satu tempat.',
+   'home.desc.audit': 'Jejak aktivitas portal dan sesi RDP.',
+   'home.desc.users': 'Kelola pengguna dan peran (khusus admin).',
+diff --git a/src/lib/rbac.ts b/src/lib/rbac.ts
+index e901e81..345bd6a 100644
+--- a/src/lib/rbac.ts
++++ b/src/lib/rbac.ts
+@@ -13,11 +13,12 @@ export type Permission =
+   | 'audit'
+   | 'hermes'
+   | 'vault'
+-  | 'camera';
++  | 'camera'
++  | 'business';
+ 
+ export const PERMISSIONS: Record<Role, Permission[]> = {
+-  admin: ['terminal', 'terminal_admin', 'rdp', 'hermes', 'camera', 'vault', 'trading', 'users', 'settings', 'audit'],
+-  operator: ['terminal', 'rdp', 'trading', 'settings'],
++  admin: ['terminal', 'terminal_admin', 'rdp', 'hermes', 'camera', 'vault', 'trading', 'business', 'users', 'settings', 'audit'],
++  operator: ['terminal', 'rdp', 'trading', 'business', 'settings'],
+   viewer: ['trading', 'settings'],
+ };
+ 
+@@ -38,6 +39,7 @@ export const NAV: NavItem[] = [
+   { href: '/hermes', label: 'Hermes', perm: 'hermes' },
+   { href: '/camera', label: 'Kamera', perm: 'camera' },
+   { href: '/vault', label: 'Vault', perm: 'vault' },
++  { href: '/business', label: 'Kokpit Bisnis', perm: 'business' },
+   { href: '/trading', label: 'Trading', perm: 'trading' },
+   { href: '/power', label: 'Listrik', perm: null },
+   { href: '/applications', label: 'Applications', perm: null },
