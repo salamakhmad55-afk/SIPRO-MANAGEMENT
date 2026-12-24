@@ -26,6 +26,20 @@ fi
 MANIFEST="$REPO_DIR/$MANIFEST_REL"
 [ -f "$MANIFEST" ] || { log "manifest tidak ditemukan: $MANIFEST"; exit 1; }
 
+# 1b. Self-update: salinan terpasang di $STATE_DIR/deploy.sh tidak pernah
+# diperbarui cron (kasus 24 Des 2026: perbaikan rsync-check di repo tidak
+# sampai VPS). Bila versi repo beda, pasang + jalankan ulang sekali.
+REPO_DEPLOY="$REPO_DIR/caripropertiku-deploy/deploy.sh"
+if [ -z "${DEPLOY_SELF_UPDATED:-}" ] && [ -f "$REPO_DEPLOY" ] && ! cmp -s "$REPO_DEPLOY" "$0"; then
+  if cp "$REPO_DEPLOY" "$STATE_DIR/deploy.sh.tmp" && chmod +x "$STATE_DIR/deploy.sh.tmp" \
+     && mv "$STATE_DIR/deploy.sh.tmp" "$STATE_DIR/deploy.sh"; then
+    log "deploy.sh diperbarui dari repo, jalankan ulang versi baru"
+    DEPLOY_SELF_UPDATED=1 exec "$STATE_DIR/deploy.sh"
+  else
+    log "self-update deploy.sh GAGAL, lanjut versi lama"
+  fi
+fi
+
 read -r WANT_SHA WANT_URL <<EOF
 $(python3 -c "import json,sys; m=json.load(open(sys.argv[1])); print(m['sha256'], m['url'])" "$MANIFEST" 2>/dev/null)
 EOF
@@ -34,7 +48,15 @@ EOF
 # 2. Sudah versi ini? selesai tanpa menyalin apa pun
 CURRENT_SHA="$(cat "$STATE_DIR/current.sha256" 2>/dev/null || true)"
 if [ "$CURRENT_SHA" = "$WANT_SHA" ]; then
-  log "sudah versi $WANT_SHA, tidak ada perubahan"; exit 0
+  # Sha sama BUKAN bukti webroot benar (kasus 24 Des 2026: HP tampil HTML
+  # lama 232 + assets gagal padahal manifest 234). Verifikasi webroot
+  # terhadap rilis lokal; beda/hilang = paksa deploy ulang.
+  REL="$STATE_DIR/releases/${WANT_SHA:0:12}"
+  if [ -f "$REL/index.html" ] && cmp -s "$REL/index.html" "$WEBROOT/index.html" \
+     && [ -f "$WEBROOT/sw.js" ] && [ -d "$WEBROOT/assets/foto" ]; then
+    log "sudah versi $WANT_SHA, webroot terverifikasi sama"; exit 0
+  fi
+  log "sha sama tapi webroot TIDAK cocok rilis, paksa deploy ulang"
 fi
 
 # 3. Unduh + verifikasi paket
@@ -76,6 +98,12 @@ fi
 if ! cmp -s "$RELEASE_DIR/index.html" "$WEBROOT/index.html"; then
   log "verifikasi index.html webroot tidak sama dengan rilis, TIDAK ditandai sukses"; exit 1
 fi
+# Verifikasi aset foto + SW benar-benar ada di webroot (anti alt-text diam)
+SAMPLE_ASSET="$(grep -o 'assets/foto/[A-Za-z0-9._-]*\.webp' "$WEBROOT/index.html" | head -1)"
+if [ -z "$SAMPLE_ASSET" ] || [ ! -s "$WEBROOT/$SAMPLE_ASSET" ] || [ ! -s "$WEBROOT/sw.js" ]; then
+  log "verifikasi aset webroot GAGAL (sample=$SAMPLE_ASSET), TIDAK ditandai sukses"; exit 1
+fi
+log "verifikasi webroot OK: index sama, aset $SAMPLE_ASSET ada, sw.js ada"
 echo "$WANT_SHA" > "$STATE_DIR/current.sha256"
 log "deploy berhasil: $WANT_SHA -> $WEBROOT"
 
