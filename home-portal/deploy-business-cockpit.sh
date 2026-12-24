@@ -8,7 +8,8 @@ trap 'rm -f "$PATCH_FILE"' EXIT
 if [ -f src/app/business/page.tsx ] && grep -q '^BUSINESS_ENABLED=1' .env; then
   echo "Kokpit Bisnis sudah terpasang dan aktif."
 else
-  if [ -n "$(git status --porcelain)" ]; then
+  DIRTY="$(git status --porcelain | grep -vx '?? seed-apps.js' || true)"
+  if [ -n "$DIRTY" ]; then
     echo "STOP: working tree ~/home-portal tidak bersih. Kirim output git status --short ke ARNOLD."
     git status --short
     exit 1
